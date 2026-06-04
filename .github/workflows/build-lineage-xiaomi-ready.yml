@@ -24,7 +24,7 @@ jobs:
       - name: Build matrix
         id: matrix
         env:
-          INPUT_DEVICES: ${{ github.event.inputs.devices || '' }}
+          INPUT_DEVICES: ${{ inputs.devices }}
         run: |
           node <<'NODE'
           const fs = require('node:fs');
@@ -79,7 +79,7 @@ jobs:
     strategy:
       fail-fast: false
       max-parallel: 3
-      matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4

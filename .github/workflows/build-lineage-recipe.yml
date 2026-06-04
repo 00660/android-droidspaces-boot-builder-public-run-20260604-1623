@@ -35,8 +35,8 @@ jobs:
       - name: Resolve recipe
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          INPUT_RECIPE: ${{ inputs.recipe }}
-          INPUT_CODENAME: ${{ inputs.codename }}
+          INPUT_RECIPE: ${{ inputs.recipe || '' }}
+          INPUT_CODENAME: ${{ inputs.codename || 'alioth' }}
         run: |
           if [ -n "$INPUT_RECIPE" ]; then
             echo "RECIPE_PATH=$INPUT_RECIPE" >> "$GITHUB_ENV"
