@@ -91,6 +91,26 @@ sanitize_appended_dtb_names() {
   sed -i "s#^CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE_NAMES=.*#CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE_NAMES=\"$new_names\"#" "$config_file"
 }
 
+apply_kernel_compat_patches() {
+  local netprio_header="$SRC_DIR/include/net/netprio_cgroup.h"
+
+  if [[ ! -f "$netprio_header" ]]; then
+    return
+  fi
+
+  if ! grep -q 'css->cgroup->id' "$netprio_header"; then
+    return
+  fi
+
+  if ! grep -RqsE '^[[:space:]]*int[[:space:]]+id;' "$SRC_DIR/include/linux/cgroup"*; then
+    echo "netprio cgroup id patch skipped: cgroup_subsys_state id field was not found"
+    return
+  fi
+
+  echo "patch netprio cgroup id access for modern cgroup_subsys_state"
+  sed -i 's/css->cgroup->id/css->id/g' "$netprio_header"
+}
+
 refresh_boot_source_from_lineage_api() {
   local api_url version builds_json latest
 
@@ -216,6 +236,9 @@ else
   git -C "$SRC_DIR" checkout FETCH_HEAD
 fi
 UPSTREAM_COMMIT="$(git -C "$SRC_DIR" rev-parse HEAD)"
+
+log "Apply kernel compatibility patches"
+apply_kernel_compat_patches
 
 log "Preflight kernel Kconfig sources"
 node "$ROOT_DIR/scripts/check-local-kconfig-sources.mjs" "$SRC_DIR" "$ARCH"
