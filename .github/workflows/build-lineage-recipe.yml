@@ -1,0 +1,104 @@
+name: Build LineageOS Droidspaces boot image
+
+on:
+  workflow_dispatch:
+    inputs:
+      codename:
+        description: "LineageOS device codename. Used when recipe is empty."
+        required: false
+        default: "alioth"
+      recipe:
+        description: "Optional path to a build_ready recipe JSON, for example recipes/lineage/alioth.json"
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Resolve recipe
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          INPUT_RECIPE: ${{ inputs.recipe }}
+          INPUT_CODENAME: ${{ inputs.codename }}
+        run: |
+          if [ -n "$INPUT_RECIPE" ]; then
+            echo "RECIPE_PATH=$INPUT_RECIPE" >> "$GITHUB_ENV"
+          else
+            LINEAGE_DEVICE="$INPUT_CODENAME" node scripts/lineage-xiaomi-catalog.mjs
+            echo "RECIPE_PATH=recipes/lineage/$INPUT_CODENAME.json" >> "$GITHUB_ENV"
+          fi
+
+      - name: Add swap for LTO link
+        run: |
+          set -euo pipefail
+          SWAP_DIR=/mnt
+          if [ ! -d "$SWAP_DIR" ]; then
+            SWAP_DIR=/
+          fi
+          FREE_GB="$(df -BG --output=avail "$SWAP_DIR" | tail -n 1 | tr -dc '0-9')"
+          SWAP_GB=12
+          if [ "$FREE_GB" -lt 14 ]; then
+            SWAP_GB=$((FREE_GB - 2))
+          fi
+          if [ "$SWAP_GB" -lt 4 ]; then
+            echo "Not enough disk space to add useful swap on $SWAP_DIR"
+            df -h
+            exit 1
+          fi
+          SWAP_FILE="$SWAP_DIR/swapfile"
+          sudo fallocate -l "${SWAP_GB}G" "$SWAP_FILE" || sudo dd if=/dev/zero of="$SWAP_FILE" bs=1M count="$((SWAP_GB * 1024))"
+          sudo chmod 600 "$SWAP_FILE"
+          sudo mkswap "$SWAP_FILE"
+          sudo swapon "$SWAP_FILE"
+          free -h
+          df -h "$SWAP_DIR"
+
+      - name: Build Droidspaces-capable boot image
+        env:
+          JOBS: ${{ vars.LINEAGE_BUILD_JOBS || '' }}
+        run: |
+          chmod +x scripts/build-lineage-recipe.sh
+          scripts/build-lineage-recipe.sh "$RECIPE_PATH"
+
+      - name: Prepare release assets
+        run: |
+          chmod +x scripts/prepare-lineage-release.sh
+          scripts/prepare-lineage-release.sh artifacts/lineage-recipe
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . artifacts/lineage-recipe/release.env
+          ASSETS=(
+            "$RELEASE_DIR/$BOOT_ASSET"
+            "$RELEASE_DIR/$SHA_ASSET"
+            "$RELEASE_DIR/$CONFIG_ASSET"
+            "$RELEASE_DIR/$RECIPE_ASSET"
+          )
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --clobber
+            gh release edit "$RELEASE_TAG" --title "$RELEASE_TITLE" --notes-file "$NOTES_FILE"
+          else
+            gh release create "$RELEASE_TAG" "${ASSETS[@]}" \
+              --title "$RELEASE_TITLE" \
+              --notes-file "$NOTES_FILE" \
+              --latest=false
+          fi

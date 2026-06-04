@@ -1,0 +1,148 @@
+name: Build all ready LineageOS Xiaomi Droidspaces boot images
+
+on:
+  workflow_dispatch:
+    inputs:
+      devices:
+        description: "Optional comma-separated codenames. Empty builds every build_ready Xiaomi recipe."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      count: ${{ steps.matrix.outputs.count }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build matrix
+        id: matrix
+        env:
+          INPUT_DEVICES: ${{ github.event.inputs.devices || '' }}
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const recipes = JSON.parse(fs.readFileSync('catalog/lineage-xiaomi-recipes.json', 'utf8')).recipes;
+          const supportedArchitectures = new Set(['arm64']);
+          const slugify = (value) =>
+            String(value || '')
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, '-')
+              .replace(/^-+|-+$/g, '');
+          const publicModel = (recipe) => {
+            const names = Array.from(new Set((recipe.source_facts?.names || []).filter(Boolean)));
+            return names.join(' ') || recipe.build.device;
+          };
+          const requested = new Set(
+            (process.env.INPUT_DEVICES || '')
+              .split(',')
+              .map((item) => item.trim())
+              .filter(Boolean),
+          );
+          const ready = recipes
+            .filter((recipe) => recipe.status === 'build_ready')
+            .filter((recipe) => supportedArchitectures.has(recipe.build.arch))
+            .filter((recipe) => requested.size === 0 || requested.has(recipe.build.device))
+            .map((recipe) => ({
+              device: recipe.build.device,
+              model: publicModel(recipe),
+              model_slug: slugify(publicModel(recipe)) || recipe.build.device,
+              recipe: `recipes/lineage/${recipe.build.device}.json`,
+            }))
+            .sort((a, b) => a.device.localeCompare(b.device));
+          if (requested.size > 0) {
+            const found = new Set(ready.map((item) => item.device));
+            const missing = Array.from(requested).filter((device) => !found.has(device));
+            if (missing.length) {
+              console.error(`Requested devices are not build_ready: ${missing.join(', ')}`);
+              process.exit(1);
+            }
+          }
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `matrix=${JSON.stringify({ include: ready })}\n`);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `count=${ready.length}\n`);
+          console.log(`build_ready_count=${ready.length}`);
+          console.log(ready.map((item) => item.device).join('\n'));
+          NODE
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.count != '0'
+    name: Build ${{ matrix.model }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+
+      - name: Add swap for LTO link
+        run: |
+          set -euo pipefail
+          SWAP_DIR=/mnt
+          if [ ! -d "$SWAP_DIR" ]; then
+            SWAP_DIR=/
+          fi
+          FREE_GB="$(df -BG --output=avail "$SWAP_DIR" | tail -n 1 | tr -dc '0-9')"
+          SWAP_GB=12
+          if [ "$FREE_GB" -lt 14 ]; then
+            SWAP_GB=$((FREE_GB - 2))
+          fi
+          if [ "$SWAP_GB" -lt 4 ]; then
+            echo "Not enough disk space to add useful swap on $SWAP_DIR"
+            df -h
+            exit 1
+          fi
+          SWAP_FILE="$SWAP_DIR/swapfile"
+          sudo fallocate -l "${SWAP_GB}G" "$SWAP_FILE" || sudo dd if=/dev/zero of="$SWAP_FILE" bs=1M count="$((SWAP_GB * 1024))"
+          sudo chmod 600 "$SWAP_FILE"
+          sudo mkswap "$SWAP_FILE"
+          sudo swapon "$SWAP_FILE"
+          free -h
+          df -h "$SWAP_DIR"
+
+      - name: Build ${{ matrix.model }}
+        env:
+          JOBS: ${{ vars.LINEAGE_BUILD_JOBS || '' }}
+        run: |
+          chmod +x scripts/build-lineage-recipe.sh
+          scripts/build-lineage-recipe.sh "${{ matrix.recipe }}"
+
+      - name: Prepare ${{ matrix.model }} release assets
+        run: |
+          chmod +x scripts/prepare-lineage-release.sh
+          scripts/prepare-lineage-release.sh artifacts/lineage-recipe
+
+      - name: Publish ${{ matrix.model }} release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . artifacts/lineage-recipe/release.env
+          ASSETS=(
+            "$RELEASE_DIR/$BOOT_ASSET"
+            "$RELEASE_DIR/$SHA_ASSET"
+            "$RELEASE_DIR/$CONFIG_ASSET"
+            "$RELEASE_DIR/$RECIPE_ASSET"
+          )
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --clobber
+            gh release edit "$RELEASE_TAG" --title "$RELEASE_TITLE" --notes-file "$NOTES_FILE"
+          else
+            gh release create "$RELEASE_TAG" "${ASSETS[@]}" \
+              --title "$RELEASE_TITLE" \
+              --notes-file "$NOTES_FILE" \
+              --latest=false
+          fi
