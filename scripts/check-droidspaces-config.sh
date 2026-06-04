@@ -49,6 +49,20 @@ warn_y() {
   fi
 }
 
+require_any_y() {
+  local label="$1"
+  shift
+  local key value
+  for key in "$@"; do
+    value="$(value_of "$key")"
+    if [[ "$value" == "y" ]]; then
+      return 0
+    fi
+  done
+  echo "missing required Droidspaces kernel capability: $label (expected one of: $*)" >&2
+  return 1
+}
+
 failed=0
 
 for key in \
@@ -79,13 +93,17 @@ for key in \
   CONFIG_NF_NAT \
   CONFIG_NETFILTER_XTABLES \
   CONFIG_NETFILTER_XT_MATCH_ADDRTYPE \
-  CONFIG_NETFILTER_XT_TARGET_MASQUERADE \
   CONFIG_IP_NF_IPTABLES \
   CONFIG_IP_NF_FILTER \
-  CONFIG_IP_NF_NAT \
-  CONFIG_IP_NF_TARGET_MASQUERADE; do
+  CONFIG_IP_NF_NAT; do
   require_y "$key" || failed=1
 done
+
+require_any_y \
+  "iptables/nftables MASQUERADE target" \
+  CONFIG_NETFILTER_XT_TARGET_MASQUERADE \
+  CONFIG_IP_NF_TARGET_MASQUERADE \
+  CONFIG_NFT_MASQ || failed=1
 
 require_n CONFIG_ANDROID_PARANOID_NETWORK || failed=1
 
