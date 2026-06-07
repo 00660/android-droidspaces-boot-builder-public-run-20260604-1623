@@ -92,23 +92,28 @@ sanitize_appended_dtb_names() {
 }
 
 apply_kernel_compat_patches() {
-  local netprio_header="$SRC_DIR/include/net/netprio_cgroup.h"
-
-  if [[ ! -f "$netprio_header" ]]; then
-    return
-  fi
-
-  if ! grep -q 'css->cgroup->id' "$netprio_header"; then
-    return
-  fi
+  local patched=0
+  local file
+  local netprio_files=(
+    "$SRC_DIR/include/net/netprio_cgroup.h"
+    "$SRC_DIR/net/core/netprio_cgroup.c"
+  )
 
   if ! grep -RqsE '^[[:space:]]*int[[:space:]]+id;' "$SRC_DIR/include/linux/cgroup"*; then
     echo "netprio cgroup id patch skipped: cgroup_subsys_state id field was not found"
     return
   fi
 
-  echo "patch netprio cgroup id access for modern cgroup_subsys_state"
-  sed -i 's/css->cgroup->id/css->id/g' "$netprio_header"
+  for file in "${netprio_files[@]}"; do
+    if [[ -f "$file" ]] && grep -q 'css->cgroup->id' "$file"; then
+      sed -i 's/css->cgroup->id/css->id/g' "$file"
+      patched=1
+    fi
+  done
+
+  if [[ "$patched" -eq 1 ]]; then
+    echo "patch netprio cgroup id access for modern cgroup_subsys_state"
+  fi
 }
 
 refresh_boot_source_from_lineage_api() {
