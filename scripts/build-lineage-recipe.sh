@@ -117,12 +117,12 @@ apply_kernel_compat_patches() {
 }
 
 apply_config_aware_kernel_compat_patches() {
-  local ufs_header="$SRC_DIR/drivers/scsi/ufs/ufs-vs-mmio.h"
   local ufs_subdir=""
-
-  if [[ -f "$ufs_header" ]]; then
-    return
-  fi
+  local header guard target source
+  local ufs_headers=(
+    "ufs-vs-mmio.h"
+    "ufs-cal-if.h"
+  )
 
   case "$BASE_DEFCONFIG" in
     *s5e8825*) ufs_subdir="s5e8825" ;;
@@ -133,20 +133,24 @@ apply_config_aware_kernel_compat_patches() {
     return
   fi
 
-  if [[ ! -f "$SRC_DIR/drivers/scsi/ufs/$ufs_subdir/ufs-vs-mmio.h" ]]; then
-    return
-  fi
-
-  cat > "$ufs_header" <<EOF
+  for header in "${ufs_headers[@]}"; do
+    target="$SRC_DIR/drivers/scsi/ufs/$header"
+    source="$SRC_DIR/drivers/scsi/ufs/$ufs_subdir/$header"
+    if [[ -f "$target" || ! -f "$source" ]]; then
+      continue
+    fi
+    guard="_$(printf '%s' "$header" | tr '[:lower:].-' '[:upper:]__')"
+    cat > "$target" <<EOF
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-#ifndef _UFS_VS_MMIO_H
-#define _UFS_VS_MMIO_H
+#ifndef $guard
+#define $guard
 
-#include "$ufs_subdir/ufs-vs-mmio.h"
+#include "$ufs_subdir/$header"
 
-#endif /* _UFS_VS_MMIO_H */
+#endif /* $guard */
 EOF
-  echo "patch missing ufs-vs-mmio wrapper for $ufs_subdir"
+    echo "patch missing $header wrapper for $ufs_subdir"
+  done
 }
 refresh_boot_source_from_lineage_api() {
   local api_url version builds_json latest
