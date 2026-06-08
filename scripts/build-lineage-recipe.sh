@@ -116,6 +116,38 @@ apply_kernel_compat_patches() {
   fi
 }
 
+apply_config_aware_kernel_compat_patches() {
+  local ufs_header="$SRC_DIR/drivers/scsi/ufs/ufs-vs-mmio.h"
+  local ufs_subdir=""
+
+  if [[ -f "$ufs_header" ]]; then
+    return
+  fi
+
+  case "$BASE_DEFCONFIG" in
+    *s5e8825*) ufs_subdir="s5e8825" ;;
+    *s5e9925*) ufs_subdir="s5e9925" ;;
+  esac
+
+  if [[ -z "$ufs_subdir" ]]; then
+    return
+  fi
+
+  if [[ ! -f "$SRC_DIR/drivers/scsi/ufs/$ufs_subdir/ufs-vs-mmio.h" ]]; then
+    return
+  fi
+
+  cat > "$ufs_header" <<EOF
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef _UFS_VS_MMIO_H
+#define _UFS_VS_MMIO_H
+
+#include "$ufs_subdir/ufs-vs-mmio.h"
+
+#endif /* _UFS_VS_MMIO_H */
+EOF
+  echo "patch missing ufs-vs-mmio wrapper for $ufs_subdir"
+}
 refresh_boot_source_from_lineage_api() {
   local api_url version builds_json latest
 
@@ -289,6 +321,9 @@ if [[ -z "$BASE_DEFCONFIG" ]]; then
   echo "recipe has no base defconfig in kernel_configs" >&2
   exit 1
 fi
+
+log "Apply config-aware kernel compatibility patches"
+apply_config_aware_kernel_compat_patches
 
 log "Prepare kernel config"
 make "${MAKE_ARGS[@]}" "$BASE_DEFCONFIG"
