@@ -134,6 +134,9 @@ apply_config_aware_kernel_compat_patches() {
     return
   fi
 
+  export TARGET_SOC="$ufs_subdir"
+  echo "patch Samsung UFS TARGET_SOC=$TARGET_SOC"
+
   for header in "${ufs_headers[@]}"; do
     target="$SRC_DIR/drivers/scsi/ufs/$header"
     source="$SRC_DIR/drivers/scsi/ufs/$ufs_subdir/$header"
