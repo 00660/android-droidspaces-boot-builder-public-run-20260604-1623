@@ -122,6 +122,7 @@ apply_config_aware_kernel_compat_patches() {
   local ufs_headers=(
     "ufs-vs-mmio.h"
     "ufs-cal-if.h"
+    "ufs-dump.h"
   )
 
   case "$BASE_DEFCONFIG" in
